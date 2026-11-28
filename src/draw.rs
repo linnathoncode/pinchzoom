@@ -1,3 +1,7 @@
+//! Paints the settings window and the app icon with GDI+, following the portfolio design system:
+//! porcelain palette, bundled Inter / Martian Mono, paper grain and engraved press.
+
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr;
 
@@ -14,6 +18,7 @@ pub struct Palette {
     strong: u32,
     pub ink: u32,
     muted: u32,
+    faint: u32,
     cta: u32,
     accent: u32,
     on_cta: u32,
@@ -33,6 +38,7 @@ impl Palette {
                 strong: 0xFF343A44,
                 ink: 0xFFF0EFEA,
                 muted: 0xFF9EA3AD,
+                faint: 0xFF747B86,
                 cta: 0xFF2E4A8F,
                 accent: 0xFF4B72C4,
                 on_cta: 0xFFF6F7F8,
@@ -49,6 +55,7 @@ impl Palette {
                 strong: 0xFFD4CFC4,
                 ink: 0xFF181A1F,
                 muted: 0xFF515661,
+                faint: 0xFF787D87,
                 cta: 0xFF3757A6,
                 accent: 0xFF3757A6,
                 on_cta: 0xFFFCFBF9,
@@ -59,19 +66,52 @@ impl Palette {
         }
     }
 
-    fn button(self, strength: f32) -> u32 {
-        mix(
-            self.cta,
-            if self.dark { self.accent } else { self.ink },
-            strength,
-        )
+    /// Filled Print Ink control: rest -> cta-hover -> cta-press.
+    fn cta_fill(self, hover: f32, press: f32) -> u32 {
+        let hovered = if self.dark {
+            mix(self.cta, self.accent, 0.2 * hover)
+        } else {
+            mix(self.cta, self.ink, 0.12 * hover)
+        };
+        let pressed = if self.dark {
+            mix(self.cta, 0xFF000000, 0.2)
+        } else {
+            mix(self.cta, self.ink, 0.2)
+        };
+        mix(hovered, pressed, press)
+    }
+
+    /// Neutral outlined control: `rest` -> hover fill, which it keeps while held.
+    fn neutral_fill(self, rest: u32, hover: f32, press: f32) -> u32 {
+        mix(rest, self.hover, hover.max(press))
+    }
+
+    fn neutral_border(self, hover: f32) -> u32 {
+        mix(self.strong, self.faint, 0.35 * hover)
+    }
+
+    /// Engraved press edges (top/leading, bottom/trailing) at full strength.
+    fn bevel(self, solid: bool) -> (u32, u32) {
+        match (solid, self.dark) {
+            (false, false) => (0x473D2F17, 0xD4FFFFFF),
+            (false, true) => (0x94000000, 0x47FFFFFF),
+            (true, false) => (
+                with_alpha(mix(self.cta, 0xFF000000, 0.7), 0x6B),
+                with_alpha(mix(self.cta, 0xFFFFFFFF, 0.8), 0x5C),
+            ),
+            (true, true) => (
+                with_alpha(mix(self.cta, 0xFF000000, 0.85), 0x99),
+                with_alpha(mix(self.cta, 0xFFFFFFFF, 0.7), 0x33),
+            ),
+        }
     }
 }
 
 pub const CLIENT_W: f32 = 388.0;
-pub const CLIENT_H: f32 = 471.0;
-const SETTINGS_INSET: f32 = 12.0;
+pub const CLIENT_H: f32 = 457.0;
 const BUTTON_RADIUS: f32 = 9.0;
+const PANEL_RADIUS: f32 = 11.0;
+const SEG_PAD: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -96,6 +136,15 @@ impl Control {
         Self::Reset,
         Self::Done,
     ];
+
+    pub fn index(self) -> usize {
+        Self::ORDER.iter().position(|c| *c == self).unwrap_or(0)
+    }
+
+    /// How far a held button shrinks.
+    fn press_scale(self) -> f32 {
+        0.96
+    }
 }
 
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {
@@ -119,6 +168,10 @@ pub fn with_alpha(color: u32, alpha: u8) -> u32 {
     ((alpha as u32) << 24) | (color & 0x00FF_FFFF)
 }
 
+fn scale_alpha(color: u32, k: f32) -> u32 {
+    with_alpha(color, (((color >> 24) & 0xFF) as f32 * k.clamp(0.0, 1.0)).round() as u8)
+}
+
 pub struct Layout {
     pub s: f32,
     pub key_stage: RectF,
@@ -137,63 +190,19 @@ impl Layout {
     pub fn new(s: f32) -> Self {
         let m = 20.0 * s;
         let w = CLIENT_W * s - 2.0 * m;
+        let row = |y: f32, h: f32| RectF { x: m, y: y * s, w, h: h * s };
         Self {
             s,
-            key_stage: RectF {
-                x: m,
-                y: 16.0 * s,
-                w,
-                h: 134.0 * s,
-            },
-            cap_action: RectF {
-                x: m,
-                y: 163.0 * s,
-                w,
-                h: 22.0 * s,
-            },
-            seg_action: RectF {
-                x: m,
-                y: 188.0 * s,
-                w,
-                h: 39.0 * s,
-            },
-            cap_preset: RectF {
-                x: m,
-                y: 238.0 * s,
-                w,
-                h: 22.0 * s,
-            },
-            seg_preset: RectF {
-                x: m,
-                y: 263.0 * s,
-                w,
-                h: 39.0 * s,
-            },
-            divider_y: 319.0 * s,
-            follow_row: RectF {
-                x: m,
-                y: 328.0 * s,
-                w,
-                h: 37.0 * s,
-            },
-            startup_row: RectF {
-                x: m,
-                y: 369.0 * s,
-                w,
-                h: 37.0 * s,
-            },
-            reset_link: RectF {
-                x: m,
-                y: 420.0 * s,
-                w: 140.0 * s,
-                h: 36.0 * s,
-            },
-            done_btn: RectF {
-                x: m + w - 100.0 * s,
-                y: 420.0 * s,
-                w: 100.0 * s,
-                h: 36.0 * s,
-            },
+            key_stage: row(16.0, 134.0),
+            cap_action: row(164.0, 20.0),
+            seg_action: row(186.0, 34.0),
+            cap_preset: row(234.0, 20.0),
+            seg_preset: row(256.0, 34.0),
+            divider_y: 305.0 * s,
+            follow_row: row(313.0, 36.0),
+            startup_row: row(351.0, 36.0),
+            reset_link: RectF { x: m, y: 403.0 * s, w: 140.0 * s, h: 34.0 * s },
+            done_btn: RectF { x: m + w - 100.0 * s, y: 403.0 * s, w: 100.0 * s, h: 34.0 * s },
         }
     }
 
@@ -209,32 +218,35 @@ impl Layout {
         }
     }
 
+    /// The visible button inside a control's hit area (the focus ring and press bevel go here).
     fn button_rect(&self, control: Control) -> RectF {
         let bounds = self.control_rect(control);
         let s = self.s;
         match control {
             Control::Shortcut => RectF {
-                x: bounds.x + bounds.w - 88.0 * s,
-                y: bounds.y + 10.0 * s,
-                w: 76.0 * s,
-                h: 25.0 * s,
+                x: bounds.x + bounds.w - 94.0 * s,
+                y: bounds.y + 8.0 * s,
+                w: 80.0 * s,
+                h: 28.0 * s,
             },
-            Control::Follow | Control::Startup => {
-                let w = 40.0 * s;
-                let h = 22.0 * s;
-                RectF {
-                    x: bounds.x + bounds.w - w - SETTINGS_INSET * s,
-                    y: bounds.y + (bounds.h - h) * 0.5,
-                    w,
-                    h,
-                }
-            }
+            Control::Follow | Control::Startup => self.switch_rect(control),
             _ => bounds,
         }
     }
 
+    fn switch_rect(&self, control: Control) -> RectF {
+        let bounds = self.control_rect(control);
+        let (w, h) = (38.0 * self.s, 22.0 * self.s);
+        RectF {
+            x: bounds.x + bounds.w - w,
+            y: bounds.y + (bounds.h - h) * 0.5,
+            w,
+            h,
+        }
+    }
+
     fn segment(&self, row: RectF, index: f32) -> RectF {
-        let pad = 4.0 * self.s;
+        let pad = SEG_PAD * self.s;
         let w = (row.w - 2.0 * pad) * 0.5;
         RectF {
             x: row.x + pad + index * w,
@@ -245,8 +257,35 @@ impl Layout {
     }
 }
 
+pub fn seg_hit(r: RectF, s: f32, x: f32, y: f32) -> i32 {
+    if !rect_contains(r, x, y) {
+        return -1;
+    }
+    let pad = SEG_PAD * s;
+    let sw = (r.w - pad * 2.0) * 0.5;
+    if x < r.x + pad + sw { 0 } else { 1 }
+}
+
 pub fn rect_contains(r: RectF, x: f32, y: f32) -> bool {
     x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+}
+
+fn inset(r: RectF, amount: f32) -> RectF {
+    RectF {
+        x: r.x + amount,
+        y: r.y + amount,
+        w: r.w - 2.0 * amount,
+        h: r.h - 2.0 * amount,
+    }
+}
+
+fn scaled(r: RectF, k: f32) -> RectF {
+    RectF {
+        x: r.x + r.w * (1.0 - k) * 0.5,
+        y: r.y + r.h * (1.0 - k) * 0.5,
+        w: r.w * k,
+        h: r.h * k,
+    }
 }
 
 unsafe fn set_smooth(g: *mut c_void) {
@@ -292,20 +331,117 @@ unsafe fn stroke_round(g: *mut c_void, r: RectF, rad: f32, color: u32, width: f3
     GdipDeletePath(path);
 }
 
-unsafe fn make_font(pt: f32, semi: bool, underline: bool) -> (*mut c_void, *mut c_void) {
-    let preferred = if semi { "Segoe UI Variable Text Semibold" } else { "Segoe UI Variable Text" };
-    let fallback = if semi { "Segoe UI Semibold" } else { "Segoe UI" };
+/// A 1px border drawn fully inside `r`.
+unsafe fn border_round(g: *mut c_void, r: RectF, rad: f32, color: u32, s: f32) {
+    let half = 0.5 * s;
+    stroke_round(g, inset(r, half), (rad - half).max(0.0), color, s, false);
+}
+
+/// Shallow engraved press: a darker top/leading edge and a lighter bottom/trailing edge, `k` = 0..1.
+unsafe fn paint_bevel(g: *mut c_void, r: RectF, rad: f32, s: f32, edges: (u32, u32), k: f32) {
+    if k <= 0.01 {
+        return;
+    }
+    let half = 0.5 * s;
+    let r = inset(r, half);
+    let d = ((rad - half).max(0.0) * 2.0).min(r.w.min(r.h)).max(0.2);
+    let (tl, br) = (scale_alpha(edges.0, k), scale_alpha(edges.1, k));
+    for (color, arcs) in [
+        (tl, [(r.x, r.y + r.h - d, 135.0), (r.x, r.y, 180.0), (r.x + r.w - d, r.y, 270.0)]),
+        (br, [(r.x + r.w - d, r.y, 315.0), (r.x + r.w - d, r.y + r.h - d, 0.0), (r.x, r.y + r.h - d, 90.0)]),
+    ] {
+        let mut path = ptr::null_mut();
+        GdipCreatePath(0, &mut path);
+        for (i, (x, y, start)) in arcs.into_iter().enumerate() {
+            let sweep = if i == 1 { 90.0 } else { 45.0 };
+            GdipAddPathArc(path, x, y, d, d, start, sweep);
+        }
+        let mut pen = ptr::null_mut();
+        GdipCreatePen1(color, s, 2, &mut pen);
+        GdipDrawPath(g, pen, path);
+        GdipDeletePen(pen);
+        GdipDeletePath(path);
+    }
+}
+
+/// 2px accent ring, 1px outside the control.
+unsafe fn paint_focus_ring(g: *mut c_void, r: RectF, rad: f32, s: f32, p: Palette) {
+    let out = 2.0 * s;
+    let ring = RectF { x: r.x - out, y: r.y - out, w: r.w + 2.0 * out, h: r.h + 2.0 * out };
+    stroke_round(g, ring, rad + out, p.accent, 2.0 * s, false);
+}
+
+// ---------- Fonts: Inter for text, Martian Mono for marks, bundled so every machine matches ----------
+
+#[derive(Clone, Copy)]
+enum Weight {
+    Regular,
+    Medium,
+    Semi,
+}
+
+static INTER_400: &[u8] = include_bytes!("../assets/fonts/inter-latin-400-normal.ttf");
+static INTER_500: &[u8] = include_bytes!("../assets/fonts/inter-latin-500-normal.ttf");
+static INTER_600: &[u8] = include_bytes!("../assets/fonts/inter-latin-600-normal.ttf");
+static MARTIAN_400: &[u8] = include_bytes!("../assets/fonts/martian-mono-latin-400-normal.ttf");
+/// Martian Mono runs wide; this keeps its marks in step with the Inter text around them.
+const MONO_SCALE: f32 = 0.84;
+
+thread_local! {
+    static FONTS: RefCell<*mut c_void> = const { RefCell::new(ptr::null_mut()) };
+}
+
+unsafe fn font_collection() -> *mut c_void {
+    FONTS.with(|cell| {
+        let mut coll = cell.borrow_mut();
+        if coll.is_null() {
+            let mut c = ptr::null_mut();
+            if GdipNewPrivateFontCollection(&mut c) == 0 && !c.is_null() {
+                for data in [INTER_400, INTER_500, INTER_600, MARTIAN_400] {
+                    GdipPrivateAddMemoryFont(c, data.as_ptr().cast(), data.len() as i32);
+                }
+                *coll = c;
+            }
+        }
+        *coll
+    })
+}
+
+unsafe fn family(name: &str, fallback: &str) -> *mut c_void {
     let mut fam = ptr::null_mut();
-    let w1 = wide(preferred);
-    if GdipCreateFontFamilyFromName(w1.as_ptr(), ptr::null_mut(), &mut fam) != 0 || fam.is_null() {
+    let w = wide(name);
+    let coll = font_collection();
+    if coll.is_null() || GdipCreateFontFamilyFromName(w.as_ptr(), coll, &mut fam) != 0 || fam.is_null() {
+        fam = ptr::null_mut();
         let w2 = wide(fallback);
         GdipCreateFontFamilyFromName(w2.as_ptr(), ptr::null_mut(), &mut fam);
     }
-    let style = if underline { 4 } else { 0 };
+    fam
+}
+
+unsafe fn make_font(pt: f32, weight: Weight) -> (*mut c_void, *mut c_void) {
+    let (name, fallback) = match weight {
+        Weight::Regular => ("Inter", "Segoe UI"),
+        Weight::Medium => ("Inter Medium", "Segoe UI Semibold"),
+        Weight::Semi => ("Inter SemiBold", "Segoe UI Semibold"),
+    };
+    let fam = family(name, fallback);
     let mut font = ptr::null_mut();
-    GdipCreateFont(fam, pt, style, 3, &mut font);
+    GdipCreateFont(fam, pt, 0, 3, &mut font);
     (fam, font)
 }
+
+unsafe fn mono_font(pt: f32) -> (*mut c_void, *mut c_void) {
+    let fam = family("Martian Mono", "Cascadia Mono");
+    let mut font = ptr::null_mut();
+    GdipCreateFont(fam, pt * MONO_SCALE, 0, 3, &mut font);
+    (fam, font)
+}
+
+// Type scale (points; 9.75pt = 13px at 96 dpi).
+const TEXT: f32 = 9.75;
+const SMALL: f32 = 9.0;
+const TITLE: f32 = 10.5;
 
 unsafe fn make_fmt(h_align: i32, v_align: i32) -> *mut c_void {
     let mut fmt = ptr::null_mut();
@@ -336,57 +472,21 @@ unsafe fn measure_width(g: *mut c_void, text: &str, font: *mut c_void) -> f32 {
     bounds.w
 }
 
-unsafe fn draw_text(
-    g: *mut c_void,
-    text: &str,
-    pt: f32,
-    semi: bool,
-    underline: bool,
-    color: u32,
-    rect: RectF,
-    h_align: i32,
-) {
-    let (fam, font) = make_font(pt, semi, underline);
+unsafe fn draw_text(g: *mut c_void, text: &str, pt: f32, weight: Weight, color: u32, rect: RectF, h_align: i32) {
+    let (fam, font) = make_font(pt, weight);
     paint_text(g, text, font, color, rect, h_align);
     GdipDeleteFont(font);
     GdipDeleteFontFamily(fam);
 }
 
-unsafe fn paint_text(
-    g: *mut c_void,
-    text: &str,
-    font: *mut c_void,
-    color: u32,
-    rect: RectF,
-    h_align: i32,
-) {
+unsafe fn paint_text(g: *mut c_void, text: &str, font: *mut c_void, color: u32, rect: RectF, h_align: i32) {
     let fmt = make_fmt(h_align, 1);
     let mut brush = ptr::null_mut();
     GdipCreateSolidFill(color, &mut brush);
     let wtext: Vec<u16> = text.encode_utf16().collect();
-    GdipDrawString(
-        g,
-        wtext.as_ptr(),
-        wtext.len() as i32,
-        font,
-        &rect,
-        fmt,
-        brush,
-    );
+    GdipDrawString(g, wtext.as_ptr(), wtext.len() as i32, font, &rect, fmt, brush);
     GdipDeleteBrush(brush);
     GdipDeleteStringFormat(fmt);
-}
-
-unsafe fn mono_font(pt: f32) -> (*mut c_void, *mut c_void) {
-    let mut fam = ptr::null_mut();
-    let name = wide("Consolas");
-    GdipCreateFontFamilyFromName(name.as_ptr(), ptr::null_mut(), &mut fam);
-    if fam.is_null() {
-        return make_font(pt, false, false);
-    }
-    let mut font = ptr::null_mut();
-    GdipCreateFont(fam, pt, 0, 3, &mut font);
-    (fam, font)
 }
 
 unsafe fn hairline(g: *mut c_void, x: f32, right: f32, y: f32, color: u32) {
@@ -394,6 +494,30 @@ unsafe fn hairline(g: *mut c_void, x: f32, right: f32, y: f32, color: u32) {
     GdipCreatePen1(color, 1.0, 2, &mut pen);
     GdipDrawLine(g, pen, x, y, right, y);
     GdipDeletePen(pen);
+}
+
+// ---------- Paper grain: the shared 64x64 texture, tiled 1:1 over the window ----------
+
+static GRAIN: &[u8] = include_bytes!("../assets/surface-grain.bgra");
+const GRAIN_SIZE: i32 = 64;
+
+unsafe fn paint_grain(g: *mut c_void, w: f32, h: f32) {
+    // Premultiplied BGRA decoded from design-system/textures/surface-grain.png.
+    let mut pixels = GRAIN.to_vec();
+    let mut bmp = ptr::null_mut();
+    if GdipCreateBitmapFromScan0(GRAIN_SIZE, GRAIN_SIZE, GRAIN_SIZE * 4, 0x000E_200B, pixels.as_mut_ptr(), &mut bmp) != 0 {
+        return;
+    }
+    let mut brush = ptr::null_mut();
+    if GdipCreateTexture(bmp, 0, &mut brush) == 0 {
+        // Nearest-neighbour, no half-pixel offset: the grain must land on whole device pixels.
+        GdipSetPixelOffsetMode(g, 3);
+        GdipSetInterpolationMode(g, 5);
+        GdipFillRectangle(g, brush, 0.0, 0.0, w, h);
+        GdipSetPixelOffsetMode(g, 4);
+        GdipDeleteBrush(brush);
+    }
+    GdipDisposeImage(bmp);
 }
 
 unsafe fn draw_mouse(g: *mut c_void, x: f32, y: f32, h: f32, fg: u32, wheel: u32) -> f32 {
@@ -559,6 +683,12 @@ pub unsafe fn make_icon(size: i32) -> HICON {
     hicon
 }
 
+/// Eased hover (0..1) and press (0..1) for one control.
+fn states(ui: &UiState, control: Control) -> (f32, f32) {
+    let press = if ui.press_seen == Some(control) { ui.press_k } else { 0.0 };
+    (ui.hover_k[control.index()], press)
+}
+
 pub unsafe fn paint_window(hdc: HDC, w: i32, h: i32, ui: &UiState) {
     let mem_dc = CreateCompatibleDC(hdc);
     let bmp = CreateCompatibleBitmap(hdc, w, h);
@@ -569,99 +699,35 @@ pub unsafe fn paint_window(hdc: HDC, w: i32, h: i32, ui: &UiState) {
     set_smooth(g);
     let p = Palette::new(ui.dark);
     GdipGraphicsClear(g, p.bg);
+    paint_grain(g, w as f32, h as f32);
 
     let lay = Layout::new(ui.scale);
     paint_key_stage(g, &lay, ui, p);
-    draw_text(g, "Zoom with", 9.2, true, false, p.ink, lay.cap_action, 0);
+    draw_text(g, "Zoom with", TEXT, Weight::Semi, p.ink, lay.cap_action, 0);
     paint_seg_action(g, &lay, ui, p);
-    draw_text(
-        g,
-        "Modifier keys",
-        9.2,
-        true,
-        false,
-        p.ink,
-        lay.cap_preset,
-        0,
-    );
+    draw_text(g, "Modifier keys", TEXT, Weight::Semi, p.ink, lay.cap_preset, 0);
     paint_seg_preset(g, &lay, ui, p);
 
-    hairline(
-        g,
-        lay.key_stage.x,
-        lay.key_stage.x + lay.key_stage.w,
-        lay.divider_y,
-        p.line,
-    );
-    paint_toggle_row(
-        g,
-        &lay,
-        ui,
-        Control::Follow,
-        "Follow mouse",
-        ui.follow_k,
-        ui.hover_follow,
-        p,
-    );
-    paint_toggle_row(
-        g,
-        &lay,
-        ui,
-        Control::Startup,
-        "Start with Windows",
-        ui.startup_k,
-        ui.hover_startup,
-        p,
-    );
+    hairline(g, lay.key_stage.x, lay.key_stage.x + lay.key_stage.w, lay.divider_y, p.line);
+    paint_toggle_row(g, &lay, ui, Control::Follow, "Follow mouse", ui.follow_k, p);
+    paint_toggle_row(g, &lay, ui, Control::Startup, "Start with Windows", ui.startup_k, p);
 
-    paint_control_signal(g, &lay, ui, Control::Reset, p);
-    if ui.hover_reset {
-        fill_round(g, lay.reset_link, BUTTON_RADIUS * lay.s, p.hover);
-    }
-    draw_text(
-        g,
-        "Reset to defaults",
-        9.0,
-        true,
-        false,
-        p.ink,
-        RectF {
-            x: lay.reset_link.x + SETTINGS_INSET * lay.s,
-            w: lay.reset_link.w - SETTINGS_INSET * lay.s,
-            ..lay.reset_link
-        },
-        0,
-    );
+    paint_neutral_button(g, &lay, ui, Control::Reset, "Reset to defaults", p.bg, p);
 
-    let strength = if ui.press_done {
-        0.35
-    } else {
-        0.24 * ui.done_hv
-    };
-    let button = if ui.press_done {
-        inset(lay.done_btn, 1.1 * lay.s)
-    } else {
-        lay.done_btn
-    };
-    paint_control_signal(g, &lay, ui, Control::Done, p);
-    fill_round(g, button, BUTTON_RADIUS * lay.s, p.button(strength));
-    draw_text(g, "Done", 9.5, true, false, p.on_cta, button, 1);
+    let (hover, press) = states(ui, Control::Done);
+    let s = lay.s;
+    let button = scaled(lay.done_btn, 1.0 - (1.0 - Control::Done.press_scale()) * press);
+    let rad = BUTTON_RADIUS * s;
+    fill_round(g, button, rad, p.cta_fill(hover, press));
+    paint_bevel(g, button, rad, s, p.bevel(true), press);
+    draw_text(g, "Done", TEXT, Weight::Semi, p.on_cta, button, 1);
 
     if let Some(control) = ui.keyboard_focus {
-        let rect = inset(lay.button_rect(control), 2.0 * lay.s);
-        let color = if matches!(control, Control::Done)
-            || matches!(control, Control::Action(i) if i == ui.action)
-            || matches!(control, Control::Preset(i) if i == ui.preset())
-            || (control == Control::Follow && ui.follow_mouse)
-            || (control == Control::Startup && ui.startup_on)
-        {
-            p.on_cta
-        } else {
-            p.accent
+        let rad = match control {
+            Control::Follow | Control::Startup => 11.0 * s,
+            _ => BUTTON_RADIUS * s,
         };
-        stroke_round(
-            g, rect, (BUTTON_RADIUS - 2.0) * lay.s, color, 1.2 * lay.s, false,
-        );
+        paint_focus_ring(g, lay.button_rect(control), rad, s, p);
     }
 
     GdipDeleteGraphics(g);
@@ -671,71 +737,16 @@ pub unsafe fn paint_window(hdc: HDC, w: i32, h: i32, ui: &UiState) {
     DeleteDC(mem_dc);
 }
 
-fn inset(r: RectF, amount: f32) -> RectF {
-    RectF {
-        x: r.x + amount,
-        y: r.y + amount,
-        w: r.w - 2.0 * amount,
-        h: r.h - 2.0 * amount,
-    }
-}
-
-unsafe fn paint_control_signal(
-    g: *mut c_void,
-    lay: &Layout,
-    ui: &UiState,
-    control: Control,
-    p: Palette,
-) {
-    let Some((source, began)) = ui.signal else {
-        return;
-    };
-    if source != control {
-        return;
-    }
-    let t = began.elapsed().as_secs_f32() / 0.53;
-    if t >= 1.0 {
-        return;
-    }
+/// Outlined secondary button: `rest` fill, line-strong edge, hover fill, engraved press.
+unsafe fn paint_neutral_button(g: *mut c_void, lay: &Layout, ui: &UiState, control: Control, label: &str, rest: u32, p: Palette) {
     let s = lay.s;
-    let r = lay.button_rect(control);
-    let travel = (2.0 + 9.0 * (1.0 - (1.0 - t).powi(3))) * s;
-    let alpha = ((t * 16.0).min(1.0) * (1.0 - t) * 225.0) as u8;
-    let (fam, font) = mono_font(8.0);
-    for (i, (x, y)) in [
-        (0.16, -1.0),
-        (0.62, -1.0),
-        (1.0, -0.5),
-        (1.0, 0.65),
-        (-0.16, 1.0),
-        (-0.62, 1.0),
-        (-1.0, 0.5),
-        (-1.0, -0.65),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let point = PointF {
-            x: r.x + r.w * 0.5 + x * (r.w * 0.5 + travel),
-            y: r.y + r.h * 0.5 + y * (r.h * 0.5 + travel),
-        };
-        let mark = if i % 2 == 0 { "+" } else { "." };
-        paint_text(
-            g,
-            mark,
-            font,
-            with_alpha(p.signal, alpha),
-            RectF {
-                x: point.x - 6.0 * s,
-                y: point.y - 7.0 * s,
-                w: 12.0 * s,
-                h: 14.0 * s,
-            },
-            1,
-        );
-    }
-    GdipDeleteFont(font);
-    GdipDeleteFontFamily(fam);
+    let (hover, press) = states(ui, control);
+    let r = scaled(lay.button_rect(control), 1.0 - (1.0 - control.press_scale()) * press);
+    let rad = BUTTON_RADIUS * s;
+    fill_round(g, r, rad, p.neutral_fill(rest, hover, press));
+    border_round(g, r, rad, p.neutral_border(hover), s);
+    paint_bevel(g, r, rad, s, p.bevel(false), press);
+    draw_text(g, label, TEXT, Weight::Medium, p.ink, r, 1);
 }
 
 pub fn recording_wave(tick: i32) -> Option<f32> {
@@ -751,7 +762,7 @@ unsafe fn paint_recording_wave(g: *mut c_void, lane: RectF, progress: f32, color
     let width = lane.w / MARKS.len() as f32;
     let travel = (MARKS.len() - 1) as f32 + 2.0 * RADIUS;
     let crest = progress * travel - RADIUS;
-    let (family, font) = mono_font(8.0);
+    let (family, font) = mono_font(9.0);
 
     for (column, mark) in MARKS.into_iter().enumerate() {
         let strength = (1.0 - (column as f32 - crest).abs() / RADIUS).clamp(0.0, 1.0);
@@ -760,17 +771,12 @@ unsafe fn paint_recording_wave(g: *mut c_void, lane: RectF, progress: f32, color
         if alpha == 0 {
             continue;
         }
-
         paint_text(
             g,
             mark,
             font,
             with_alpha(color, alpha),
-            RectF {
-                x: lane.x + column as f32 * width,
-                w: width,
-                ..lane
-            },
+            RectF { x: lane.x + column as f32 * width, w: width, ..lane },
             1,
         );
     }
@@ -782,73 +788,35 @@ unsafe fn paint_recording_wave(g: *mut c_void, lane: RectF, progress: f32, color
 unsafe fn paint_key_stage(g: *mut c_void, lay: &Layout, ui: &UiState, p: Palette) {
     let s = lay.s;
     let r = lay.key_stage;
-    fill_round(g, r, 11.0 * s, p.sub);
-    let border = if ui.recording {
-        p.accent
-    } else if ui.hover_stage {
-        p.strong
-    } else {
-        p.line
-    };
-    stroke_round(g, inset(r, 0.5), 11.0 * s, border, s, false);
+    let rad = PANEL_RADIUS * s;
+    fill_round(g, r, rad, p.sub);
+    let border = if ui.recording { p.accent } else { p.line };
+    border_round(g, r, rad, border, s);
 
-    let label = RectF {
-        x: r.x + 13.0 * s,
-        y: r.y + 7.0 * s,
-        w: 198.0 * s,
-        h: 30.0 * s,
-    };
+    let label = RectF { x: r.x + 14.0 * s, y: r.y + 7.0 * s, w: 198.0 * s, h: 30.0 * s };
     draw_text(
         g,
-        if ui.recording {
-            "Record modifier keys"
-        } else {
-            "Zoom shortcut"
-        },
-        10.5,
-        true,
-        false,
+        if ui.recording { "Record modifier keys" } else { "Zoom shortcut" },
+        TITLE,
+        Weight::Semi,
         p.ink,
         label,
         0,
     );
     if ui.recording && ui.motion {
         if let Some(progress) = recording_wave(ui.rec_ticks) {
-            let lane = RectF {
-                x: r.x + r.w - 168.0 * s,
-                y: label.y,
-                w: 70.0 * s,
-                h: label.h,
-            };
+            let lane = RectF { x: r.x + r.w - 172.0 * s, y: label.y, w: 70.0 * s, h: label.h };
             paint_recording_wave(g, lane, progress, p.signal);
         }
     }
 
-    let button = lay.button_rect(Control::Shortcut);
-    paint_control_signal(g, lay, ui, Control::Shortcut, p);
-    if ui.hover_stage {
-        fill_round(g, button, BUTTON_RADIUS * s, p.hover);
-    }
-    draw_text(
-        g,
-        if ui.recording { "Cancel" } else { "Edit keys" },
-        9.0,
-        true,
-        false,
-        p.ink,
-        button,
-        1,
-    );
+    let label = if ui.recording { "Cancel" } else { "Edit keys" };
+    paint_neutral_button(g, lay, ui, Control::Shortcut, label, p.bg, p);
 
-    paint_keycaps(g, r, r.y + 68.0 * s, s, ui, p);
+    paint_keycaps(g, r, r.y + 70.0 * s, s, ui, p);
     let foot_y = r.y + r.h - 32.0 * s;
-    hairline(g, r.x + 13.0 * s, r.x + r.w - 13.0 * s, foot_y, p.line);
-    let foot = RectF {
-        x: r.x + 13.0 * s,
-        y: foot_y,
-        w: r.w - 26.0 * s,
-        h: 31.0 * s,
-    };
+    hairline(g, r.x + 14.0 * s, r.x + r.w - 14.0 * s, foot_y, p.line);
+    let foot = RectF { x: r.x + 14.0 * s, y: foot_y, w: r.w - 28.0 * s, h: 31.0 * s };
     let (hint, color) = if ui.recording && ui.rec_peak == MOD_SHIFT {
         ("Add another modifier to Shift.".into(), p.error)
     } else if ui.recording {
@@ -856,15 +824,9 @@ unsafe fn paint_key_stage(g: *mut c_void, lay: &Layout, ui: &UiState, p: Palette
     } else if let Some(warn) = &ui.warning {
         (warn.clone(), p.error)
     } else {
-        (
-            format!(
-                "Reset zoom: {}",
-                format_reset_summary(ui.active_mods(), ui.action)
-            ),
-            p.muted,
-        )
+        (format!("Reset zoom: {}", format_reset_summary(ui.active_mods(), ui.action)), p.muted)
     };
-    draw_text(g, &hint, 8.8, false, false, color, foot, 1);
+    draw_text(g, &hint, SMALL, Weight::Regular, color, foot, 1);
 }
 
 enum KeyItem {
@@ -878,19 +840,10 @@ enum KeyItem {
 unsafe fn paint_keycaps(g: *mut c_void, card: RectF, cy: f32, s: f32, ui: &UiState, p: Palette) {
     let kh = 34.0 * s;
     let gap = 6.0 * s;
-    let mods = if ui.recording {
-        ui.rec_peak
-    } else {
-        ui.active_mods()
-    };
+    let mods = if ui.recording { ui.rec_peak } else { ui.active_mods() };
 
     let mut items: Vec<(KeyItem, f32)> = Vec::new();
-    let names = [
-        ("Ctrl", MOD_CTRL),
-        ("Alt", MOD_ALT),
-        ("Shift", MOD_SHIFT),
-        ("Win", MOD_WIN),
-    ];
+    let names = [("Ctrl", MOD_CTRL), ("Alt", MOD_ALT), ("Shift", MOD_SHIFT), ("Win", MOD_WIN)];
     let mut first = true;
     for &(name, bit) in &names {
         if (mods & bit) == 0 {
@@ -921,14 +874,12 @@ unsafe fn paint_keycaps(g: *mut c_void, card: RectF, cy: f32, s: f32, ui: &UiSta
         items.push((KeyItem::Cap("Num \u{2212}"), 0.0));
     }
 
-    let (kfam, kfont) = make_font(9.5, true, false);
-    let (pfam, pfont) = make_font(10.5, false, false);
+    let (kfam, kfont) = make_font(TEXT, Weight::Medium);
+    let (pfam, pfont) = make_font(TITLE, Weight::Regular);
     let mut total = 0.0f32;
     for i in 0..items.len() {
         let w = match items[i].0 {
-            KeyItem::Cap(t) | KeyItem::Ghost(t) => {
-                (measure_width(g, t, kfont) + 16.0 * s).max(kh * 1.15)
-            }
+            KeyItem::Cap(t) | KeyItem::Ghost(t) => (measure_width(g, t, kfont) + 18.0 * s).max(kh * 1.15),
             KeyItem::Mouse => kh * 0.58 + kh * 0.14 + kh * 0.24,
             KeyItem::Plus => measure_width(g, "+", pfont) + 4.0 * s,
             KeyItem::Slash => measure_width(g, "/", pfont) + 4.0 * s,
@@ -957,71 +908,17 @@ unsafe fn paint_keycaps(g: *mut c_void, card: RectF, cy: f32, s: f32, ui: &UiSta
 
     let mut x = cx - total * 0.5;
     let top = cy - kh * 0.5;
+    let shift_only = mods == MOD_SHIFT;
     for (item, w) in items {
+        let cell = RectF { x, y: top, w, h: kh };
         match item {
-            KeyItem::Cap(t) => draw_keycap(
-                g,
-                t,
-                x,
-                top,
-                w,
-                kh,
-                s,
-                false,
-                ui.recording,
-                mods == MOD_SHIFT,
-                p,
-            ),
-            KeyItem::Ghost(t) => draw_keycap(
-                g,
-                t,
-                x,
-                top,
-                w,
-                kh,
-                s,
-                true,
-                ui.recording,
-                mods == MOD_SHIFT,
-                p,
-            ),
+            KeyItem::Cap(t) => draw_keycap(g, t, cell, s, false, ui.recording, shift_only, p),
+            KeyItem::Ghost(t) => draw_keycap(g, t, cell, s, true, ui.recording, shift_only, p),
             KeyItem::Mouse => {
                 draw_mouse(g, x, top + 1.0 * s, kh - 2.0 * s, p.ink, p.accent);
             }
-            KeyItem::Plus => {
-                draw_text(
-                    g,
-                    "+",
-                    10.5,
-                    false,
-                    false,
-                    p.muted,
-                    RectF {
-                        x,
-                        y: top,
-                        w,
-                        h: kh,
-                    },
-                    1,
-                );
-            }
-            KeyItem::Slash => {
-                draw_text(
-                    g,
-                    "/",
-                    10.5,
-                    false,
-                    false,
-                    p.muted,
-                    RectF {
-                        x,
-                        y: top,
-                        w,
-                        h: kh,
-                    },
-                    1,
-                );
-            }
+            KeyItem::Plus => draw_text(g, "+", TITLE, Weight::Regular, p.faint, cell, 1),
+            KeyItem::Slash => draw_text(g, "/", TITLE, Weight::Regular, p.faint, cell, 1),
         }
         x += w + gap;
     }
@@ -1029,79 +926,54 @@ unsafe fn paint_keycaps(g: *mut c_void, card: RectF, cy: f32, s: f32, ui: &UiSta
     GdipRestoreGraphics(g, st);
 }
 
-unsafe fn draw_keycap(
-    g: *mut c_void,
-    text: &str,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    s: f32,
-    ghost: bool,
-    recording: bool,
-    shift_only: bool,
-    p: Palette,
-) {
-    let rect = RectF { x, y, w, h };
+/// Keycap: bg fill, line-strong edge and a 1px lower lip so it reads as a key, not a chip.
+unsafe fn draw_keycap(g: *mut c_void, text: &str, rect: RectF, s: f32, ghost: bool, recording: bool, shift_only: bool, p: Palette) {
+    let rad = BUTTON_RADIUS * s;
     if ghost {
         let col = if shift_only { p.error } else { p.muted };
-        stroke_round(g, rect, 9.0 * s, p.strong, s, true);
-        draw_text(g, text, 9.5, true, false, col, rect, 1);
+        stroke_round(g, inset(rect, 0.5 * s), rad, p.strong, s, true);
+        draw_text(g, text, TEXT, Weight::Medium, col, rect, 1);
         return;
     }
-    fill_round(g, rect, 9.0 * s, p.bg);
-    stroke_round(
-        g,
-        rect,
-        9.0 * s,
-        if recording { p.accent } else { p.strong },
-        s,
-        false,
-    );
-    draw_text(g, text, 9.5, true, false, p.ink, rect, 1);
+    let edge = if recording { p.accent } else { p.strong };
+    fill_round(g, rect, rad, edge);
+    fill_round(g, RectF { h: rect.h - 2.0 * s, ..inset(rect, s) }, rad - s, p.bg);
+    draw_text(g, text, TEXT, Weight::Medium, p.ink, RectF { h: rect.h - s, ..rect }, 1);
 }
 
-unsafe fn paint_seg_track(
-    g: *mut c_void,
-    lay: &Layout,
-    ui: &UiState,
-    r: RectF,
-    control: fn(i32) -> Control,
-    cur: f32,
-    sel: i32,
-    hover: i32,
-    p: Palette,
-) {
-    fill_round(g, r, 11.0 * lay.s, p.sub);
+unsafe fn paint_seg_track(g: *mut c_void, lay: &Layout, ui: &UiState, r: RectF, control: fn(i32) -> Control, cur: f32, sel: i32, p: Palette) {
+    let s = lay.s;
+    let rad = BUTTON_RADIUS * s;
+    fill_round(g, r, PANEL_RADIUS * s, p.sub);
     for index in 0..2 {
-        paint_control_signal(g, lay, ui, control(index), p);
+        if index == sel {
+            continue;
+        }
+        let (hover, press) = states(ui, control(index));
+        let seg = scaled(lay.segment(r, index as f32), 1.0 - 0.04 * press);
+        let fill = with_alpha(p.hover, (255.0 * hover.max(press)) as u8);
+        fill_round(g, seg, rad, fill);
+        paint_bevel(g, seg, rad, s, p.bevel(false), press);
     }
-    if hover >= 0 && hover != sel {
-        fill_round(g, lay.segment(r, hover as f32), 9.0 * lay.s, p.hover);
-    }
-    fill_round(
-        g,
-        lay.segment(r, cur),
-        9.0 * lay.s,
-        p.button(if hover == sel { 0.22 } else { 0.0 }),
-    );
+    let (hover, press) = states(ui, control(sel));
+    let seg = scaled(lay.segment(r, cur), 1.0 - 0.04 * press);
+    fill_round(g, seg, rad, p.cta_fill(hover, press));
+    paint_bevel(g, seg, rad, s, p.bevel(true), press);
 }
 
 unsafe fn paint_seg_action(g: *mut c_void, lay: &Layout, ui: &UiState, p: Palette) {
     let r = lay.seg_action;
     let s = lay.s;
-    paint_seg_track(
-        g, lay, ui, r, Control::Action, ui.action_cur, ui.action, ui.hover_action, p,
-    );
+    paint_seg_track(g, lay, ui, r, Control::Action, ui.action_cur, ui.action, p);
     let items = [("Scroll wheel", true), ("Numpad + / \u{2212}", false)];
+    let (fam, font) = make_font(TEXT, Weight::Medium);
     for (i, &(label, is_mouse)) in items.iter().enumerate() {
         let ir = lay.segment(r, i as f32);
         let near = (1.0 - (i as f32 - ui.action_cur).abs()).max(0.0);
         let fg = mix(p.muted, p.on_cta, near);
-        let ih = 16.0 * s;
+        let ih = 15.0 * s;
         let gap = 7.0 * s;
         let iw = if is_mouse { ih * 0.96 } else { ih * 0.92 };
-        let (fam, font) = make_font(9.2, true, false);
         let tw = measure_width(g, label, font);
         let sx = ir.x + (ir.w - (iw + gap + tw)) * 0.5;
         let iy = ir.y + (ir.h - ih) * 0.5;
@@ -1110,87 +982,45 @@ unsafe fn paint_seg_action(g: *mut c_void, lay: &Layout, ui: &UiState, p: Palett
         } else {
             draw_numpad_icon(g, sx, iy, ih, fg);
         }
-        paint_text(
-            g,
-            label,
-            font,
-            fg,
-            RectF {
-                x: sx + iw + gap,
-                w: tw + 6.0 * s,
-                ..ir
-            },
-            0,
-        );
-        GdipDeleteFont(font);
-        GdipDeleteFontFamily(fam);
+        paint_text(g, label, font, fg, RectF { x: sx + iw + gap, w: tw + 6.0 * s, ..ir }, 0);
     }
+    GdipDeleteFont(font);
+    GdipDeleteFontFamily(fam);
 }
 
 unsafe fn paint_seg_preset(g: *mut c_void, lay: &Layout, ui: &UiState, p: Palette) {
     let r = lay.seg_preset;
-    paint_seg_track(
-        g, lay, ui, r, Control::Preset, ui.preset_cur, ui.preset(), ui.hover_preset, p,
-    );
+    paint_seg_track(g, lay, ui, r, Control::Preset, ui.preset_cur, ui.preset(), p);
     for (i, &label) in ["Default", "Custom"].iter().enumerate() {
         let near = (1.0 - (i as f32 - ui.preset_cur).abs()).max(0.0);
-        draw_text(
-            g,
-            label,
-            9.5,
-            true,
-            false,
-            mix(p.muted, p.on_cta, near),
-            lay.segment(r, i as f32),
-            1,
-        );
+        draw_text(g, label, TEXT, Weight::Medium, mix(p.muted, p.on_cta, near), lay.segment(r, i as f32), 1);
     }
 }
 
-unsafe fn paint_toggle_row(
-    g: *mut c_void,
-    lay: &Layout,
-    ui: &UiState,
-    control: Control,
-    label: &str,
-    k: f32,
-    hover: bool,
-    p: Palette,
-) {
+unsafe fn paint_toggle_row(g: *mut c_void, lay: &Layout, ui: &UiState, control: Control, label: &str, k: f32, p: Palette) {
+    // The whole row is the click target: a soft hover fill (bleeding 8px past the text and switch) marks it,
+    // but the row itself never presses. The switch is the control, so it takes the hover tint and engraved press.
     let s = lay.s;
-    let r = lay.control_rect(control);
-    let track = lay.button_rect(control);
-    let inset = SETTINGS_INSET * s;
-    if hover {
-        fill_round(g, r, BUTTON_RADIUS * s, p.hover);
-    }
-    draw_text(
-        g,
-        label,
-        9.5,
-        false,
-        false,
-        p.ink,
-        RectF {
-            x: r.x + inset,
-            w: track.x - r.x - 2.0 * inset,
-            ..r
-        },
-        0,
-    );
+    let (hover, press) = states(ui, control);
+    let row = lay.control_rect(control);
+    let bleed = 8.0 * s;
+    let halo = RectF { x: row.x - bleed, w: row.w + 2.0 * bleed, ..row };
+    fill_round(g, halo, BUTTON_RADIUS * s, with_alpha(p.hover, (255.0 * 0.6 * hover) as u8));
+    let track = scaled(lay.switch_rect(control), 1.0 - 0.06 * press);
+    draw_text(g, label, TEXT, Weight::Regular, p.ink, RectF { w: track.x - row.x - 12.0 * s, ..row }, 0);
 
-    paint_control_signal(g, lay, ui, control, p);
-    let track_fill = mix(p.sub, p.cta, k);
-    let track_edge = mix(p.strong, p.cta, k);
-    fill_round(g, track, BUTTON_RADIUS * s, track_fill);
-    stroke_round(g, track, BUTTON_RADIUS * s, track_edge, 1.0, false);
+    // 38x22 pill: sub track and ink-2 knob when off, solid Print Ink when on.
+    let pill = track.h * 0.5;
+    let on_fill = p.cta_fill(hover, press);
+    fill_round(g, track, pill, mix(p.neutral_fill(p.sub, hover, press), on_fill, k));
+    border_round(g, track, pill, mix(p.neutral_border(hover), on_fill, k), s);
+    paint_bevel(g, track, pill, s, p.bevel(k > 0.5), press);
 
-    let inset = 3.0 * s;
-    let d = track.h - inset * 2.0;
-    let kx = track.x + inset + (track.w - d - inset * 2.0) * k;
-    let ky = track.y + inset;
+    let pad = 3.0 * s;
+    let d = track.h - pad * 2.0;
+    let kx = track.x + pad + (track.w - d - pad * 2.0) * k;
     let mut kb = ptr::null_mut();
     GdipCreateSolidFill(mix(p.muted, p.on_cta, k), &mut kb);
-    GdipFillEllipse(g, kb, kx, ky, d, d);
+    GdipFillEllipse(g, kb, kx, track.y + pad, d, d);
     GdipDeleteBrush(kb);
 }

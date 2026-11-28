@@ -39,8 +39,12 @@ pub struct UiState {
     pub preset_cur: f32,
     pub follow_k: f32,
     pub startup_k: f32,
-    pub done_hv: f32,
-    pub signal: Option<(Control, Instant)>,
+    /// Eased hover per control, indexed by Control::index.
+    pub hover_k: [f32; 9],
+    /// The control under a held pointer, and the press bevel easing in and out on the last one pressed.
+    pub press: Option<Control>,
+    pub press_seen: Option<Control>,
+    pub press_k: f32,
     pub opacity: f32,
     pub fading_in: bool,
     pub fading_out: bool,
@@ -56,7 +60,6 @@ pub struct UiState {
     pub hover_startup: bool,
     pub hover_reset: bool,
     pub hover_done: bool,
-    pub press_done: bool,
 
     // Hooks & tray recovery
     pub mouse_hook: HHOOK,
@@ -96,8 +99,10 @@ impl UiState {
             preset_cur: 0.0,
             follow_k: 1.0,
             startup_k: 0.0,
-            done_hv: 0.0,
-            signal: None,
+            hover_k: [0.0; 9],
+            press: None,
+            press_seen: None,
+            press_k: 0.0,
             opacity: 1.0,
             fading_in: false,
             fading_out: false,
@@ -111,7 +116,6 @@ impl UiState {
             hover_startup: false,
             hover_reset: false,
             hover_done: false,
-            press_done: false,
             mouse_hook: 0,
             kb_hook: 0,
             taskbar_created_msg: 0,
@@ -123,6 +127,18 @@ impl UiState {
             self.custom_mods
         } else {
             DEFAULT_MODS
+        }
+    }
+
+    pub fn hovers(&self, control: Control) -> bool {
+        match control {
+            Control::Shortcut => self.hover_stage,
+            Control::Action(i) => self.hover_action == i,
+            Control::Preset(i) => self.hover_preset == i,
+            Control::Follow => self.hover_follow,
+            Control::Startup => self.hover_startup,
+            Control::Reset => self.hover_reset,
+            Control::Done => self.hover_done,
         }
     }
 

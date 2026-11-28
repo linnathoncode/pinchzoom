@@ -40,6 +40,23 @@ pub(crate) unsafe fn show_warning(st: &mut UiState, msg: &str) {
     invalidate(st);
 }
 
+/// Puts the window in the bottom-right corner of the work area on the monitor under the cursor,
+/// next to the tray, the same place monitorlock opens its panel.
+unsafe fn place_near_tray(hwnd: HWND, scale: f32) {
+    let mut cursor = POINT::default();
+    GetCursorPos(&mut cursor);
+    let mut info = MONITORINFO { cb_size: std::mem::size_of::<MONITORINFO>() as DWORD, ..Default::default() };
+    if GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+        return;
+    }
+    let mut wr = RECT::default();
+    GetWindowRect(hwnd, &mut wr);
+    let gap = (12.0 * scale).round() as i32;
+    let x = info.work.right - (wr.right - wr.left) - gap;
+    let y = info.work.bottom - (wr.bottom - wr.top) - gap;
+    SetWindowPos(hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 pub(crate) unsafe fn show_settings() {
     let (hwnd, was_vis) = with_state(|st| {
         let was_vis = IsWindowVisible(st.hwnd) != 0 && !st.fading_out;
@@ -66,6 +83,9 @@ pub(crate) unsafe fn show_settings() {
         invalidate(st);
         (st.hwnd, was_vis)
     });
+    if !was_vis {
+        place_near_tray(hwnd, with_state(|st| st.scale));
+    }
     ShowWindow(hwnd, if was_vis { SW_RESTORE } else { SW_SHOWNORMAL });
     SetForegroundWindow(hwnd);
 }
@@ -127,8 +147,9 @@ pub(crate) unsafe fn step_animations(st: &mut UiState) -> Option<HWND> {
             st.fading_out = false;
             st.opacity = 1.0;
             SetLayeredWindowAttributes(st.hwnd, 0, 255, LWA_ALPHA);
-            st.signal = None;
-            KillTimer(st.hwnd, TIMER_SIGNAL);
+            st.press = None;
+            st.press_seen = None;
+            st.press_k = 0.0;
             hide_hwnd = Some(st.hwnd);
         } else {
             keep = true;
@@ -152,7 +173,12 @@ pub(crate) unsafe fn step_animations(st: &mut UiState) -> Option<HWND> {
     step_f(&mut st.preset_cur, preset_target, 0.28, &mut keep);
     step_f(&mut st.follow_k, if st.follow_mouse { 1.0 } else { 0.0 }, 0.30, &mut keep);
     step_f(&mut st.startup_k, if st.startup_on { 1.0 } else { 0.0 }, 0.30, &mut keep);
-    step_f(&mut st.done_hv, if st.hover_done { 1.0 } else { 0.0 }, 0.30, &mut keep);
+    for control in Control::ORDER {
+        let target = if st.hovers(control) { 1.0 } else { 0.0 };
+        step_f(&mut st.hover_k[control.index()], target, 0.32, &mut keep);
+    }
+    let held = st.press.is_some() && st.press == st.press_seen;
+    step_f(&mut st.press_k, if held { 1.0 } else { 0.0 }, 0.42, &mut keep);
 
     if !keep && st.anim_timer_on {
         KillTimer(st.hwnd, TIMER_ANIM);
@@ -185,12 +211,11 @@ pub(crate) unsafe fn apply_dwm_chrome(hwnd: HWND, dark: bool) {
     }
 }
 
-pub(crate) unsafe fn show_signal(st: &mut UiState, control: Control) {
-    if st.motion {
-        st.signal = Some((control, Instant::now()));
-        SetTimer(st.hwnd, TIMER_SIGNAL, 42, ptr::null());
-        invalidate(st);
-    }
+/// Keyboard activation flashes the engraved press so Enter and Space feel like a click.
+unsafe fn flash_press(st: &mut UiState, control: Control) {
+    st.press_seen = Some(control);
+    st.press_k = 1.0;
+    ensure_anim_timer(st);
 }
 
 pub(crate) unsafe fn activate(st: &mut UiState, control: Control) {
@@ -239,18 +264,24 @@ pub(crate) unsafe fn activate(st: &mut UiState, control: Control) {
             return;
         }
     }
-    show_signal(st, control);
     ensure_anim_timer(st);
     invalidate(st);
 }
 
-pub(crate) fn seg_hit(r: RectF, s: f32, x: f32, y: f32) -> i32 {
-    if !rect_contains(r, x, y) {
-        return -1;
+/// The control under a point in client pixels.
+fn control_at(lay: &Layout, x: f32, y: f32) -> Option<Control> {
+    let a = seg_hit(lay.seg_action, lay.s, x, y);
+    let p = seg_hit(lay.seg_preset, lay.s, x, y);
+    if a >= 0 {
+        Some(Control::Action(a))
+    } else if p >= 0 {
+        Some(Control::Preset(p))
+    } else {
+        Control::ORDER.into_iter().find(|&control| {
+            !matches!(control, Control::Action(_) | Control::Preset(_))
+                && rect_contains(lay.control_rect(control), x, y)
+        })
     }
-    let pad = 4.0 * s;
-    let sw = (r.w - pad * 2.0) * 0.5;
-    if x < r.x + pad + sw { 0 } else { 1 }
 }
 
 pub(crate) fn any_hover(st: &UiState) -> bool {
@@ -314,10 +345,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                     || nu != st.hover_startup
                     || nr != st.hover_reset
                     || nd != st.hover_done;
-                if nd != st.hover_done {
-                    st.hover_done = nd;
-                    ensure_anim_timer(st);
-                }
+                st.hover_done = nd;
                 st.hover_stage = ns;
                 st.hover_action = na;
                 st.hover_preset = np;
@@ -326,6 +354,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 st.hover_reset = nr;
                 if changed {
                     SetCursor(if any_hover(st) { st.cursor_hand } else { st.cursor_arrow });
+                    ensure_anim_timer(st);
                     invalidate(st);
                 }
             });
@@ -334,7 +363,6 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
         WM_MOUSELEAVE => {
             with_state(|st| {
                 st.tracking_mouse = false;
-                let had_done = st.hover_done;
                 st.hover_stage = false;
                 st.hover_action = -1;
                 st.hover_preset = -1;
@@ -342,10 +370,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 st.hover_startup = false;
                 st.hover_reset = false;
                 st.hover_done = false;
-                st.press_done = false;
-                if had_done {
-                    ensure_anim_timer(st);
-                }
+                ensure_anim_timer(st);
                 invalidate(st);
             });
             0
@@ -358,26 +383,13 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 if st.keyboard_focus.take().is_some() {
                     invalidate(st);
                 }
-                let a = seg_hit(lay.seg_action, lay.s, x, y);
-                let p = seg_hit(lay.seg_preset, lay.s, x, y);
-                let control = if a >= 0 {
-                    Some(Control::Action(a))
-                } else if p >= 0 {
-                    Some(Control::Preset(p))
-                } else {
-                    Control::ORDER.into_iter().find(|&control| {
-                        !matches!(control, Control::Action(_) | Control::Preset(_))
-                            && rect_contains(lay.control_rect(control), x, y)
-                    })
-                };
-                match control {
-                    Some(Control::Done) => {
-                        st.press_done = true;
-                        show_signal(st, Control::Done);
-                        invalidate(st);
-                    }
-                    Some(control) => activate(st, control),
-                    None => {}
+                // Controls act on release, like buttons everywhere else; the bevel shows while held.
+                if let Some(control) = control_at(&lay, x, y) {
+                    st.press = Some(control);
+                    st.press_seen = Some(control);
+                    SetCapture(hwnd);
+                    ensure_anim_timer(st);
+                    invalidate(st);
                 }
             });
             0
@@ -385,17 +397,19 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
         WM_LBUTTONUP => {
             let x = (l_param & 0xFFFF) as i16 as f32;
             let y = ((l_param >> 16) & 0xFFFF) as i16 as f32;
-            with_state(|st| {
-                if st.press_done {
-                    st.press_done = false;
-                    let lay = Layout::new(st.scale);
-                    if rect_contains(lay.done_btn, x, y) {
-                        fade_out(st);
-                    } else {
-                        invalidate(st);
-                    }
+            let released = with_state(|st| {
+                let pressed = st.press.take()?;
+                ensure_anim_timer(st);
+                let lay = Layout::new(st.scale);
+                if control_at(&lay, x, y) == Some(pressed) {
+                    activate(st, pressed);
                 }
+                invalidate(st);
+                Some(())
             });
+            if released.is_some() {
+                ReleaseCapture();
+            }
             0
         }
         WM_KEYDOWN => {
@@ -417,6 +431,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                     invalidate(st);
                 } else if !st.recording && (vk == VK_RETURN || vk == VK_SPACE) && l_param & (1 << 30) == 0 {
                     if let Some(control) = st.keyboard_focus {
+                        flash_press(st, control);
                         activate(st, control);
                     } else if vk == VK_RETURN {
                         fade_out(st);
@@ -431,10 +446,6 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 let changed = st.dark != dark;
                 st.dark = dark;
                 st.motion = motion_enabled();
-                if !st.motion {
-                    st.signal = None;
-                    KillTimer(hwnd, TIMER_SIGNAL);
-                }
                 invalidate(st);
                 changed
             });
@@ -478,13 +489,6 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                     }
                 }
                 TIMER_ANIM => hide_hwnd = step_animations(st),
-                TIMER_SIGNAL => {
-                    if st.signal.is_some_and(|(_, start)| start.elapsed().as_millis() >= 530) {
-                        st.signal = None;
-                        KillTimer(hwnd, TIMER_SIGNAL);
-                    }
-                    invalidate(st);
-                }
                 TIMER_REC => {
                     let previous = st.rec_peak;
                     let wave_was_visible = st.motion && draw::recording_wave(st.rec_ticks).is_some();
@@ -531,7 +535,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
         }
         WM_APP_TRAY => {
             let ev = (l_param & 0xFFFF) as UINT;
-            if ev == WM_LBUTTONDBLCLK {
+            if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
                 show_settings();
             } else if ev == WM_RBUTTONUP {
                 show_tray_menu();

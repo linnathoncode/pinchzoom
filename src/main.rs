@@ -16,9 +16,8 @@ mod zoom;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ptr;
-use std::time::Instant;
 
-use draw::{paint_window, rect_contains, Control, Layout, Palette, CLIENT_H, CLIENT_W};
+use draw::{paint_window, rect_contains, seg_hit, Control, Layout, Palette, CLIENT_H, CLIENT_W};
 use win32::*;
 use hotkeys::*;
 use settings::*;
@@ -37,7 +36,6 @@ const TIMER_ZOOM: usize = 1;
 const TIMER_ANIM: usize = 2;
 const TIMER_REC: usize = 3;
 const TIMER_WARN: usize = 4;
-const TIMER_SIGNAL: usize = 5;
 const TIMER_PINCH: usize = 6;
 
 fn main() {

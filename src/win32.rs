@@ -131,6 +131,20 @@ pub struct POINT {
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
+pub struct MONITORINFO {
+    pub cb_size: DWORD,
+    pub monitor: RECT,
+    pub work: RECT,
+    pub flags: DWORD,
+}
+
+pub const MONITOR_DEFAULTTONEAREST: DWORD = 2;
+pub const SWP_NOSIZE: UINT = 0x0001;
+pub const SWP_NOZORDER: UINT = 0x0004;
+pub const SWP_NOACTIVATE: UINT = 0x0010;
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
 pub struct RECT {
     pub left: i32,
     pub top: i32,
@@ -245,12 +259,18 @@ pub struct GdiplusStartupInput {
 
 #[link(name = "user32")]
 extern "system" {
+    pub fn SetCapture(hwnd: HWND) -> HWND;
+    pub fn ReleaseCapture() -> BOOL;
     pub fn SetWindowsHookExW(id: i32, lpfn: HookProc, hmod: HMODULE, tid: DWORD) -> HHOOK;
     pub fn CallNextHookEx(hhk: HHOOK, nCode: i32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     pub fn UnhookWindowsHookEx(hhk: HHOOK) -> BOOL;
     pub fn SystemParametersInfoW(action: UINT, param: UINT, value: *mut c_void, flags: UINT) -> BOOL;
     pub fn GetAsyncKeyState(vKey: i32) -> i16;
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    pub fn MonitorFromPoint(pt: POINT, flags: DWORD) -> isize;
+    pub fn GetMonitorInfoW(monitor: isize, info: *mut MONITORINFO) -> BOOL;
+    pub fn GetWindowRect(hwnd: HWND, rect: *mut RECT) -> BOOL;
+    pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: UINT) -> BOOL;
     pub fn keybd_event(bVk: u8, bScan: u8, dwFlags: DWORD, dwExtraInfo: usize);
     pub fn SetProcessDPIAware() -> BOOL;
     pub fn SetProcessDpiAwarenessContext(value: isize) -> BOOL;
@@ -525,6 +545,10 @@ extern "system" {
         scan0: *mut u8,
         bmp: *mut *mut c_void,
     ) -> i32;
+    pub fn GdipSetInterpolationMode(graphics: *mut c_void, mode: i32) -> i32;
+    pub fn GdipCreateTexture(image: *mut c_void, wrap_mode: i32, texture: *mut *mut c_void) -> i32;
+    pub fn GdipNewPrivateFontCollection(collection: *mut *mut c_void) -> i32;
+    pub fn GdipPrivateAddMemoryFont(collection: *mut c_void, memory: *const c_void, length: i32) -> i32;
     pub fn GdipGetImageGraphicsContext(image: *mut c_void, graphics: *mut *mut c_void) -> i32;
     pub fn GdipCreateHICONFromBitmap(bmp: *mut c_void, hicon: *mut HICON) -> i32;
     pub fn GdipDisposeImage(image: *mut c_void) -> i32;
