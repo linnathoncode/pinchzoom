@@ -25,8 +25,20 @@ pub(crate) unsafe fn compute_zoom_transform(st: &mut UiState) -> Option<(f32, i3
 }
 
 pub(crate) unsafe fn apply_transform(tf: Option<(f32, i32, i32)>) {
+    // The follow-mouse timer fires every 10 ms; with the cursor still, the transform is the
+    // same each time, and MagSetFullscreenTransform is a round trip to the compositor.
+    thread_local! {
+        static APPLIED: std::cell::Cell<Option<(f32, i32, i32)>> = const { std::cell::Cell::new(None) };
+    }
     if let Some((z, ox, oy)) = tf {
-        MagSetFullscreenTransform(z, ox, oy);
+        if APPLIED.get() == Some((z, ox, oy)) {
+            return;
+        }
+        if MagSetFullscreenTransform(z, ox, oy) != 0 {
+            APPLIED.set(Some((z, ox, oy)));
+        } else {
+            APPLIED.set(None);
+        }
     }
 }
 
