@@ -5,6 +5,7 @@ use super::*;
 pub(crate) const MENU_SETTINGS: usize = 1001;
 pub(crate) const MENU_RESET: usize = 1002;
 pub(crate) const MENU_QUIT: usize = 1003;
+pub(crate) const MENU_UPDATE: usize = 1004;
 pub(crate) const MENU_PINCH_APP: usize = 1100;
 
 pub(crate) unsafe fn show_tray_menu() {
@@ -52,6 +53,10 @@ pub(crate) unsafe fn show_tray_menu() {
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, label.as_ptr());
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+    if let Some(version) = update::newer() {
+        let label = wide(&format!("Update to {version}"));
+        AppendMenuW(menu, MF_STRING, MENU_UPDATE, label.as_ptr());
+    }
     AppendMenuW(menu, MF_STRING, MENU_QUIT, s_quit.as_ptr());
 
     let mut pt = POINT::default();
@@ -67,6 +72,8 @@ pub(crate) unsafe fn show_tray_menu() {
             st.resetting = true;
             sync_zoom_timer(st);
         });
+    } else if cmd == MENU_UPDATE {
+        update::open_page();
     } else if cmd == MENU_QUIT {
         PostQuitMessage(0);
     } else if let Some(path) = cmd.checked_sub(MENU_PINCH_APP).and_then(|index| app_paths.get(index)) {

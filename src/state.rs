@@ -40,7 +40,7 @@ pub struct UiState {
     pub follow_k: f32,
     pub startup_k: f32,
     /// Eased hover per control, indexed by Control::index.
-    pub hover_k: [f32; 9],
+    pub hover_k: [f32; 10],
     /// The control under a held pointer, and the press bevel easing in and out on the last one pressed.
     pub press: Option<Control>,
     pub press_seen: Option<Control>,
@@ -59,6 +59,7 @@ pub struct UiState {
     pub hover_follow: bool,
     pub hover_startup: bool,
     pub hover_reset: bool,
+    pub hover_update: bool,
     pub hover_done: bool,
 
     // Hooks & tray recovery
@@ -99,7 +100,7 @@ impl UiState {
             preset_cur: 0.0,
             follow_k: 1.0,
             startup_k: 0.0,
-            hover_k: [0.0; 9],
+            hover_k: [0.0; 10],
             press: None,
             press_seen: None,
             press_k: 0.0,
@@ -115,6 +116,7 @@ impl UiState {
             hover_follow: false,
             hover_startup: false,
             hover_reset: false,
+            hover_update: false,
             hover_done: false,
             mouse_hook: 0,
             kb_hook: 0,
@@ -138,6 +140,7 @@ impl UiState {
             Control::Follow => self.hover_follow,
             Control::Startup => self.hover_startup,
             Control::Reset => self.hover_reset,
+            Control::Update => self.hover_update,
             Control::Done => self.hover_done,
         }
     }

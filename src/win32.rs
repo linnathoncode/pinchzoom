@@ -342,6 +342,25 @@ extern "system" {
     pub fn QueryFullProcessImageNameW(process: HANDLE, flags: u32, path: *mut u16, size: *mut u32) -> BOOL;
 }
 
+pub const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: DWORD = 4;
+pub const WINHTTP_FLAG_SECURE: DWORD = 0x0080_0000;
+pub const WINHTTP_OPTION_DISABLE_FEATURE: DWORD = 63;
+pub const WINHTTP_DISABLE_REDIRECTS: DWORD = 2;
+pub const WINHTTP_QUERY_LOCATION: DWORD = 33;
+
+#[link(name = "winhttp")]
+extern "system" {
+    pub fn WinHttpOpen(agent: *const u16, access: DWORD, proxy: *const u16, bypass: *const u16, flags: DWORD) -> HANDLE;
+    pub fn WinHttpSetTimeouts(handle: HANDLE, resolve: i32, connect: i32, send: i32, receive: i32) -> BOOL;
+    pub fn WinHttpConnect(session: HANDLE, host: *const u16, port: u16, reserved: DWORD) -> HANDLE;
+    pub fn WinHttpOpenRequest(connection: HANDLE, verb: *const u16, path: *const u16, version: *const u16, referrer: *const u16, accept: *const *const u16, flags: DWORD) -> HANDLE;
+    pub fn WinHttpSetOption(handle: HANDLE, option: DWORD, value: *const c_void, size: DWORD) -> BOOL;
+    pub fn WinHttpSendRequest(request: HANDLE, headers: *const u16, headers_len: DWORD, body: *const c_void, body_len: DWORD, total: DWORD, context: usize) -> BOOL;
+    pub fn WinHttpReceiveResponse(request: HANDLE, reserved: *mut c_void) -> BOOL;
+    pub fn WinHttpQueryHeaders(request: HANDLE, what: DWORD, name: *const u16, out: *mut c_void, size: *mut DWORD, index: *mut DWORD) -> BOOL;
+    pub fn WinHttpCloseHandle(handle: HANDLE) -> BOOL;
+}
+
 #[link(name = "gdi32")]
 extern "system" {
     pub fn GetDeviceCaps(hdc: HDC, index: i32) -> i32;
@@ -365,6 +384,7 @@ extern "system" {
 
 #[link(name = "shell32")]
 extern "system" {
+    pub fn ShellExecuteW(hwnd: HWND, verb: *const u16, file: *const u16, args: *const u16, dir: *const u16, show: i32) -> HINSTANCE;
     pub fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *const NOTIFYICONDATAW) -> BOOL;
 }
 

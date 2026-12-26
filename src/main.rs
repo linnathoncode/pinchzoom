@@ -9,6 +9,7 @@ mod settings;
 mod state;
 mod touchpad;
 mod tray;
+mod update;
 mod win32;
 mod window;
 mod zoom;
@@ -31,6 +32,7 @@ const WND_CLASS: &str = "PinchZoomSettingsWnd";
 
 const WM_APP_TRAY: UINT = WM_APP + 1;
 const WM_APP_SHOW: UINT = WM_APP + 2;
+const WM_APP_UPDATE: UINT = WM_APP + 3;
 
 const TIMER_ZOOM: usize = 1;
 const TIMER_ANIM: usize = 2;
@@ -193,6 +195,7 @@ fn main() {
             }
         }
         let _ = tray_ok;
+        update::watch(hwnd);
 
         if !background {
             show_settings();
