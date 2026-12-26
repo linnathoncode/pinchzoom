@@ -43,6 +43,18 @@ pub(crate) fn watch(hwnd: HWND) {
     });
 }
 
+/// Its number in the window's own menu. Windows keeps the last four bits, and everything from 0xF000.
+pub(crate) const IN_WINDOW_MENU: usize = 0x1010;
+
+/// Add it to the menu under the app icon in the title bar.
+pub(crate) unsafe fn add_to_menu(hwnd: HWND) {
+    let Some(version) = newer() else { return };
+    let menu = GetSystemMenu(hwnd, 0);
+    let label = wide(&format!("Update to {version}"));
+    AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+    AppendMenuW(menu, MF_STRING, IN_WINDOW_MENU, label.as_ptr());
+}
+
 /// Open the release page. On its own thread: opening a page can run the message loop, which must not
 /// happen while the state is borrowed.
 pub(crate) fn open_page() {

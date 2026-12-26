@@ -121,13 +121,11 @@ pub enum Control {
     Follow,
     Startup,
     Reset,
-    /// Only there once a newer release was found.
-    Update,
     Done,
 }
 
 impl Control {
-    pub const ORDER: [Self; 10] = [
+    pub const ORDER: [Self; 9] = [
         Self::Shortcut,
         Self::Action(0),
         Self::Action(1),
@@ -136,16 +134,11 @@ impl Control {
         Self::Follow,
         Self::Startup,
         Self::Reset,
-        Self::Update,
         Self::Done,
     ];
 
     pub fn index(self) -> usize {
         Self::ORDER.iter().position(|c| *c == self).unwrap_or(0)
-    }
-
-    pub fn shown(self) -> bool {
-        self != Self::Update || crate::update::newer().is_some()
     }
 
     /// How far a held button shrinks.
@@ -190,7 +183,6 @@ pub struct Layout {
     pub follow_row: RectF,
     pub startup_row: RectF,
     pub reset_link: RectF,
-    pub update_btn: RectF,
     pub done_btn: RectF,
 }
 
@@ -210,7 +202,6 @@ impl Layout {
             follow_row: row(313.0, 36.0),
             startup_row: row(351.0, 36.0),
             reset_link: RectF { x: m, y: 403.0 * s, w: 140.0 * s, h: 34.0 * s },
-            update_btn: RectF { x: m + 148.0 * s, y: 403.0 * s, w: 92.0 * s, h: 34.0 * s },
             done_btn: RectF { x: m + w - 100.0 * s, y: 403.0 * s, w: 100.0 * s, h: 34.0 * s },
         }
     }
@@ -223,7 +214,6 @@ impl Layout {
             Control::Follow => self.follow_row,
             Control::Startup => self.startup_row,
             Control::Reset => self.reset_link,
-            Control::Update => self.update_btn,
             Control::Done => self.done_btn,
         }
     }
@@ -723,9 +713,6 @@ pub unsafe fn paint_window(hdc: HDC, w: i32, h: i32, ui: &UiState) {
     paint_toggle_row(g, &lay, ui, Control::Startup, "Start with Windows", ui.startup_k, p);
 
     paint_neutral_button(g, &lay, ui, Control::Reset, "Reset to defaults", p.bg, p);
-    if Control::Update.shown() {
-        paint_neutral_button(g, &lay, ui, Control::Update, "Update", p.bg, p);
-    }
 
     let (hover, press) = states(ui, Control::Done);
     let s = lay.s;

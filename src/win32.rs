@@ -32,6 +32,7 @@ pub const WM_PAINT: UINT = 0x000F;
 pub const WM_CLOSE: UINT = 0x0010;
 pub const WM_ERASEBKGND: UINT = 0x0014;
 pub const WM_SETTINGCHANGE: UINT = 0x001A;
+pub const WM_SYSCOMMAND: UINT = 0x0112;
 pub const WM_THEMECHANGED: UINT = 0x031A;
 pub const WM_SETCURSOR: UINT = 0x0020;
 pub const WM_SETICON: UINT = 0x0080;
@@ -316,6 +317,7 @@ extern "system" {
     pub fn TrackMouseEvent(lpEventTrack: *mut TRACKMOUSEEVENT) -> BOOL;
     pub fn DestroyIcon(hIcon: HICON) -> BOOL;
     pub fn CreatePopupMenu() -> HMENU;
+    pub fn GetSystemMenu(hwnd: HWND, bRevert: BOOL) -> HMENU;
     pub fn AppendMenuW(hMenu: HMENU, uFlags: UINT, uIDNewItem: usize, lpNewItem: *const u16) -> BOOL;
     pub fn TrackPopupMenuEx(hMenu: HMENU, uFlags: UINT, x: i32, y: i32, hwnd: HWND, lptpm: *const c_void) -> BOOL;
     pub fn DestroyMenu(hMenu: HMENU) -> BOOL;

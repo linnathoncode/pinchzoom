@@ -259,7 +259,6 @@ pub(crate) unsafe fn activate(st: &mut UiState, control: Control) {
             set_startup(st.startup_on);
         }
         Control::Reset => reset_all(st),
-        Control::Update => update::open_page(),
         Control::Done => {
             fade_out(st);
             return;
@@ -279,8 +278,7 @@ fn control_at(lay: &Layout, x: f32, y: f32) -> Option<Control> {
         Some(Control::Preset(p))
     } else {
         Control::ORDER.into_iter().find(|&control| {
-            control.shown()
-                && !matches!(control, Control::Action(_) | Control::Preset(_))
+            !matches!(control, Control::Action(_) | Control::Preset(_))
                 && rect_contains(lay.control_rect(control), x, y)
         })
     }
@@ -293,7 +291,6 @@ pub(crate) fn any_hover(st: &UiState) -> bool {
         || st.hover_follow
         || st.hover_startup
         || st.hover_reset
-        || st.hover_update
         || st.hover_done
 }
 
@@ -340,7 +337,6 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 let nf = rect_contains(lay.follow_row, x, y);
                 let nu = rect_contains(lay.startup_row, x, y);
                 let nr = rect_contains(lay.reset_link, x, y);
-                let nv = Control::Update.shown() && rect_contains(lay.update_btn, x, y);
                 let nd = rect_contains(lay.done_btn, x, y);
                 let changed = ns != st.hover_stage
                     || na != st.hover_action
@@ -348,7 +344,6 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                     || nf != st.hover_follow
                     || nu != st.hover_startup
                     || nr != st.hover_reset
-                    || nv != st.hover_update
                     || nd != st.hover_done;
                 st.hover_done = nd;
                 st.hover_stage = ns;
@@ -357,7 +352,6 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 st.hover_follow = nf;
                 st.hover_startup = nu;
                 st.hover_reset = nr;
-                st.hover_update = nv;
                 if changed {
                     SetCursor(if any_hover(st) { st.cursor_hand } else { st.cursor_arrow });
                     ensure_anim_timer(st);
@@ -375,7 +369,6 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 st.hover_follow = false;
                 st.hover_startup = false;
                 st.hover_reset = false;
-                st.hover_update = false;
                 st.hover_done = false;
                 ensure_anim_timer(st);
                 invalidate(st);
@@ -425,7 +418,7 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
                 if vk == VK_ESCAPE {
                     if st.recording { stop_recording(st); } else { fade_out(st); }
                 } else if !st.recording && vk == VK_TAB {
-                    let order: Vec<Control> = Control::ORDER.into_iter().filter(|c| c.shown()).collect();
+                    let order = Control::ORDER;
                     let previous = st.keyboard_focus.and_then(|focus| order.iter().position(|c| *c == focus));
                     let reverse = key_down(VK_SHIFT);
                     let next = match previous {
@@ -554,7 +547,11 @@ pub(crate) unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, w_param: WP
             0
         }
         WM_APP_UPDATE => {
-            with_state(|st| invalidate(st));
+            update::add_to_menu(hwnd);
+            0
+        }
+        WM_SYSCOMMAND if w_param & 0xFFF0 == update::IN_WINDOW_MENU => {
+            update::open_page();
             0
         }
         WM_CLOSE => {
